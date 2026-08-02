@@ -3,6 +3,9 @@ import numpy as np
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import time
+import pandas as pd
+import io
+
 
 # Configuración de página de Streamlit
 st.set_page_config(
@@ -263,8 +266,193 @@ def run_convergence_analysis(t_f, masa_seca, masa_0_prop, m_punto, traccion_moto
         
     return results_conv
 
+# INFORME EN CSV (MÉTRICAS, ERRORES, TIEMPOS Y CONVERGENCIA)----------------------------------------------------------------------------------
+
+
+
+
+
+
+
+
+
+
+
+@st.cache_data
+def generate_complete_report_csv(res, dt, t_f, masa_seca, masa_0_prop, m_punto, traccion_motor, gravedad, rho, Cd, A_w, nu):
+
+    """
+
+    in: todos los valores ingresados para el analisis.
+    out: informe en formato csv de la simulacion
+    obj: Genera un archivo CSV estructurado por secciones que incluye:
+         Parámetros de configuración del modelo físico.
+         Resumen de métricas clave (apogeo, v_max, tiempo de impacto) y tiempos computacionales.
+         Resumen de Errores RMS globales respecto a RK4.
+         Resultados completos del Estudio de Convergencia Numérica (dt vs Error RMS).
+         Series temporales detalladas con valores de los 4 métodos, errores absolutos y relativos (%).
+
+    """
+    tiempos = res["tiempos"]
+    t_burnout = masa_0_prop / m_punto
+
+    methods = ["FWD", "BACK", "CENT", "RK4"]
+    names = {
+        "FWD": "Diferencias Adelante (Forward Euler)",
+        "BACK": "Diferencias Atrás (Backward Euler)",
+        "CENT": "Diferencias Centrales con Filtro Asselin",
+        "RK4": "Runge-Kutta 4 (Referencia Exacta)"
+    }
+
+    output = io.StringIO()
+
+    # --- SECCIÓN 1: PARÁMETROS DE SIMULACIÓN ---
+    output.write("=== 1. PARAMETROS DE CONFIGURACION DE LA SIMULACION ===\n")
+    output.write("Parametro,Valor,Unidad\n")
+    output.write(f"Paso de Tiempo (dt),{dt},s\n")
+    output.write(f"Tiempo Maximo Analisis (t_f),{t_f},s\n")
+    output.write(f"Masa Seca,{masa_seca},kg\n")
+    output.write(f"Masa Inicial Propelente,{masa_0_prop},kg\n")
+    output.write(f"Tasa Consumo Propelente (m_punto),{m_punto},kg/s\n")
+    output.write(f"Empuje Motor (Thrust),{traccion_motor},N\n")
+    output.write(f"Aceleracion Gravedad (g),{gravedad},m/s2\n")
+    output.write(f"Densidad Aire (rho),{rho},kg/m3\n")
+    output.write(f"Coeficiente Arrastre (Cd),{Cd},-\n")
+    output.write(f"Area Transversal (A_w),{A_w},m2\n")
+    output.write(f"Coeficiente Filtro Asselin (nu),{nu},-\n")
+    output.write(f"Tiempo Fin de Propulsor (t_burnout),{t_burnout:.4f},s\n\n")
+
+    # --- SECCIÓN 2: MÉTRICAS CLAVE Y RENDIMIENTO COMPUTACIONAL ---
+    output.write("=== 2. RESUMEN DE METRICAS CLAVE Y TIEMPOcomputacional ===\n")
+    output.write("Metodo,Apogeo_Maximo_m,Velocidad_Maxima_ms,Tiempo_Impacto_s,Tiempo_Ejecucion_ms\n")
+    for m in methods:
+        h_max = np.max(res[m]["h"])
+        v_max = np.max(res[m]["v"])
+        t_imp = res[m]["impact_t"]
+        t_exec_ms = res[m]["t_exec"] * 1000.0
+        output.write(f'"{names[m]}",{h_max:.4f},{v_max:.4f},{t_imp:.4f},{t_exec_ms:.4f}\n')
+    output.write("\n")
+
+    # --- SECCIÓN 3: ERRORES GLOBALMENTE CALCULADOS (RMS RESPECTO A RK4) ---
+    output.write("=== 3. RESUMEN DE ERRORES RMS (ROOT MEAN SQUARE) RESPECTO A RK4 ===\n")
+    output.write("Metodo,RMS_Posicion_m,RMS_Velocidad_ms,RMS_Aceleracion_ms2\n")
+    for m in ["FWD", "BACK", "CENT"]:
+        err_h = np.abs(res[m]["h"] - res["RK4"]["h"])
+        err_v = np.abs(res[m]["v"] - res["RK4"]["v"])
+        err_a = np.abs(res[m]["a"] - res["RK4"]["a"])
+        rms_h = np.sqrt(np.mean(err_h**2))
+        rms_v = np.sqrt(np.mean(err_v**2))
+        rms_a = np.sqrt(np.mean(err_a**2))
+        output.write(f'"{names[m]}",{rms_h:.6f},{rms_v:.6f},{rms_a:.6f}\n')
+    output.write("\n")
+
+    # --- SECCIÓN 4: ANÁLISIS DE CONVERGENCIA NUMÉRICA (ERROR VS PASO DE TIEMPO dt) ---
+    output.write("=== 4. ANÁLISIS DE CONVERGENCIA NUMERICA (ERROR RMS VS DT) ===\n")
+    lista_dts = [0.02, 0.01, 0.005, 0.0025, 0.00125, 0.000625, 0.0003, 0.0001]
+    conv_res = run_convergence_analysis(t_f, masa_seca, masa_0_prop, m_punto, traccion_motor, gravedad, rho, Cd, A_w, nu, lista_dts)
+
+    output.write("dt_s,FWD_RMS_h_m,FWD_RMS_v_ms,FWD_RMS_a_ms2,BACK_RMS_h_m,BACK_RMS_v_ms,BACK_RMS_a_ms2,CENT_RMS_h_m,CENT_RMS_v_ms,CENT_RMS_a_ms2\n")
+    for idx_dt, step_dt in enumerate(lista_dts):
+        fwd_h = conv_res["FWD"]["rms_h"][idx_dt]
+        fwd_v = conv_res["FWD"]["rms_v"][idx_dt]
+        fwd_a = conv_res["FWD"]["rms_a"][idx_dt]
+        back_h = conv_res["BACK"]["rms_h"][idx_dt]
+        back_v = conv_res["BACK"]["rms_v"][idx_dt]
+        back_a = conv_res["BACK"]["rms_a"][idx_dt]
+        cent_h = conv_res["CENT"]["rms_h"][idx_dt]
+        cent_v = conv_res["CENT"]["rms_v"][idx_dt]
+        cent_a = conv_res["CENT"]["rms_a"][idx_dt]
+        output.write(f"{step_dt},{fwd_h:.6f},{fwd_v:.6f},{fwd_a:.6f},{back_h:.6f},{back_v:.6f},{back_a:.6f},{cent_h:.6f},{cent_v:.6f},{cent_a:.6f}\n")
+    output.write("\n")
+
+    # --- SECCIÓN 5: SERIES TEMPORALES Y ERRORES PUNTO A PUNTO ---
+    output.write("=== 5. SERIE TEMPORAL COMPLETA Y ERRORES PUNTO A PUNTO ===\n")
+    eps = 1e-9
+    df_rows = []
+    for i in range(len(tiempos)):
+        t_val = tiempos[i]
+        h_rk = res["RK4"]["h"][i]
+        v_rk = res["RK4"]["v"][i]
+        a_rk = res["RK4"]["a"][i]
+        m_rk = res["RK4"]["m"][i]
+
+        row = {
+            "Tiempo_s": round(t_val, 6),
+            "Masa_RK4_kg": m_rk,
+            "Altitud_RK4_m": h_rk,
+            "Velocidad_RK4_ms": v_rk,
+            "Aceleracion_RK4_ms2": a_rk,
+        }
+
+        for m in ["FWD", "BACK", "CENT"]:
+            h_m = res[m]["h"][i]
+            v_m = res[m]["v"][i]
+            a_m = res[m]["a"][i]
+            
+            # Errores absolutos
+            err_h = abs(h_m - h_rk)
+            err_v = abs(v_m - v_rk)
+            err_a = abs(a_m - a_rk)
+            
+            # Errores relativos (%)
+            rel_h = (err_h / (abs(h_rk) + eps)) * 100.0
+            rel_v = (err_v / (abs(v_rk) + eps)) * 100.0
+            rel_a = (err_a / (abs(a_rk) + eps)) * 100.0
+
+            row[f"Altitud_{m}_m"] = h_m
+            row[f"Velocidad_{m}_ms"] = v_m
+            row[f"Aceleracion_{m}_ms2"] = a_m
+            row[f"ErrAbs_Pos_{m}_m"] = err_h
+            row[f"ErrAbs_Vel_{m}_ms"] = err_v
+            row[f"ErrAbs_Acel_{m}_ms2"] = err_a
+            row[f"ErrRel_Pos_{m}_pct"] = rel_h
+            row[f"ErrRel_Vel_{m}_pct"] = rel_v
+            row[f"ErrRel_Acel_{m}_pct"] = rel_a
+
+        df_rows.append(row)
+
+    df_timeseries = pd.DataFrame(df_rows)
+    df_timeseries.to_csv(output, index=False)
+
+    return output.getvalue().encode("utf-8")
+
+# FIN INFORME EN CSV (MÉTRICAS, ERRORES, TIEMPOS Y CONVERGENCIA)----------------------------------------------------------------------------------
+
+
+
+
+
+
+
+
+
+
+
+
 res = run_simulation(dt, t_f, masa_seca, masa_0_prop, m_punto, traccion_motor, gravedad, rho, Cd, A_w, nu)
 tiempos = res["tiempos"]
+
+# BOTON INFORME
+
+
+st.sidebar.markdown("---")
+st.sidebar.subheader("Exportación de Informe")
+
+report_csv = generate_complete_report_csv(
+    res, dt, t_f, masa_seca, masa_0_prop, m_punto, 
+    traccion_motor, gravedad, rho, Cd, A_w, nu
+)
+
+st.sidebar.download_button(
+    label="Descargar Informe Completo (CSV)",
+    data=report_csv,
+    file_name=f"informe_simulacion_cohete_dt_{dt}.csv",
+    mime="text/csv",
+    use_container_width=True
+)
+
+# FIN BOTON INFORME
+
 
 # Tarjetas KPI de métricas clave
 st.subheader("Resumen de Resultados (Referencia RK4)")
