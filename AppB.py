@@ -451,7 +451,7 @@ with tab4:
     En un gráfico log-log, la pendiente representa el **orden de convergencia** del método numérico respecto a RK4.
     """)
     
-    lista_dts = [0.02, 0.01, 0.005, 0.0025, 0.00125]
+    lista_dts = [0.02, 0.01, 0.005, 0.0025, 0.00125, 0.000625, 0.0003, 0.0001]
     
     # Botón para ejecutar el análisis (como evalúa 5 dt's puede tardar un par de segundos la primera vez)
     if st.button("Ejecutar Estudio de Convergencia"):
