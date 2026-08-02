@@ -53,7 +53,7 @@ Drag=np.zeros(len_temp)
 gravedad=9.81  #constante gravitatoria
 rho=1.25       #densidad
 Cd=0.65        #coeficiente de resistencia
-A_w=0.0078     #area transversal
+A_w=0.0078     #area transversal 
 
                           #Masa
 masa_0_prop=0.75          #KG masa inicial
